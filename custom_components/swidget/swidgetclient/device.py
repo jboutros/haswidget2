@@ -20,6 +20,7 @@ class DeviceType(Enum):
     Switch = "switch"
     TimerSwitch = "pana_switch"
     RelaySwitch = "relay_switch"
+    Ventilation = "pesna_IB160"
     Unknown = -1
 
 

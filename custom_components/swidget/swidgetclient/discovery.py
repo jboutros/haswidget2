@@ -12,6 +12,7 @@ from .swidgetdimmer import SwidgetDimmer
 from .swidgetoutlet import SwidgetOutlet
 from .swidgetswitch import SwidgetSwitch
 from .swidgettimerswitch import SwidgetTimerSwitch
+from .swidgetventilation import SwidgetVentilation
 from .exceptions import SwidgetException
 
 RESPONSE_SEC = 5
@@ -89,4 +90,6 @@ def _get_device_class(device_type: str) -> Type[SwidgetDevice]:
         return SwidgetTimerSwitch
     elif device_type == "relay_switch":
         return SwidgetSwitch
+    elif device_type == "pesna_IB160":
+        return SwidgetVentilation
     raise SwidgetException("Unknown device type: %s" % device_type)
