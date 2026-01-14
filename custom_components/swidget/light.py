@@ -7,6 +7,7 @@ from typing import Any, Final, cast
 
 from .swidgetclient.device import SwidgetDevice
 from .swidgetclient.swidgetdimmer import SwidgetDimmer
+from .swidgetclient.swidgetventilation import SwidgetVentilation
 import voluptuous as vol
 
 from homeassistant.components.light import (
@@ -44,10 +45,17 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     coordinator: SwidgetDataUpdateCoordinator = hass.data[DOMAIN][config_entry.entry_id]
+    entities = []
+
     if coordinator.device.is_dimmer:
-        async_add_entities(
-            [SwidgetSmartDimmer(cast(SwidgetDimmer, coordinator.device), coordinator)]
-        )
+        entities.append(SwidgetSmartDimmer(cast(SwidgetDimmer, coordinator.device), coordinator))
+
+    # Add ventilation fan light if available
+    if isinstance(coordinator.device, SwidgetVentilation):
+        entities.append(SwidgetFanLight(coordinator.device, coordinator))
+
+    if entities:
+        async_add_entities(entities)
     platform = entity_platform.async_get_current_platform()
     platform.async_register_entity_service(
         SERVICE_SWIDGET_SET_DEFAULT_BRIGHTNESS,
@@ -114,3 +122,41 @@ class SwidgetSmartDimmer(CoordinatedSwidgetEntity, LightEntity):
     async def set_default_brightness(self, **kwargs: Any) -> None:
         if BRIGHTNESS in kwargs:
             await self.device.set_default_brightness(kwargs[BRIGHTNESS])
+
+
+class SwidgetFanLight(CoordinatedSwidgetEntity, LightEntity):
+    """Representation of a Swidget Fan Light."""
+
+    def __init__(
+        self, device: SwidgetVentilation, coordinator: SwidgetDataUpdateCoordinator
+    ) -> None:
+        """Initialize the light."""
+        super().__init__(device, coordinator)
+        self._device: SwidgetVentilation = device
+        self._attr_name = f"{device.friendly_name} Light"
+        self._attr_unique_id = f"{device.mac}_light"
+
+    @property
+    def is_on(self) -> bool:
+        """Return True if the light is on."""
+        return self._device.light_on
+
+    @property
+    def supported_color_modes(self) -> set[ColorMode | str] | None:
+        """Return list of available color modes."""
+        return {ColorMode.ONOFF}
+
+    @property
+    def color_mode(self) -> ColorMode:
+        """Return the active color mode."""
+        return ColorMode.ONOFF
+
+    @async_refresh_after
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn the light on."""
+        await self._device.turn_light_on()
+
+    @async_refresh_after
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Turn the light off."""
+        await self._device.turn_light_off()

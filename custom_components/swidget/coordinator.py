@@ -1,4 +1,5 @@
 """Component to embed TP-Link smart home devices."""
+
 from __future__ import annotations
 
 from datetime import timedelta
@@ -26,7 +27,7 @@ class SwidgetDataUpdateCoordinator(DataUpdateCoordinator):
     ) -> None:
         """Initialize DataUpdateCoordinator to gather data for specific device"""
         self.device = device
-        update_interval = timedelta(seconds=0.5)
+        update_interval = timedelta(seconds=1.5)
         super().__init__(
             hass,
             _LOGGER,
@@ -39,6 +40,18 @@ class SwidgetDataUpdateCoordinator(DataUpdateCoordinator):
             ),
         )
 
+        # Wrap the device's message callback to trigger coordinator updates
+        if device.use_websockets:
+            self._original_callback = device._websocket.callback
+            device._websocket.callback = self._websocket_callback_wrapper
+
+    async def _websocket_callback_wrapper(self, message):
+        """Wrapper for device websocket callback that triggers coordinator refresh."""
+        # Call the original callback to process the message
+        await self._original_callback(message)
+        # Notify Home Assistant that data has been updated
+        self.async_set_updated_data(None)
+
     async def async_request_refresh_without_children(self) -> None:
         """Request a refresh without the children."""
         # If the children do get updated this is ok as this is an
@@ -48,4 +61,13 @@ class SwidgetDataUpdateCoordinator(DataUpdateCoordinator):
 
     async def _async_update_data(self) -> None:
         """Fetch all device and sensor data from api."""
-        return
+        try:
+            # Fetch state on polling interval as fallback when WebSocket is not active
+            # or during initial setup
+            if not self.device.use_websockets:
+                await self.device.get_state()
+            elif self.device._last_update is None:
+                # Initial update - fetch summary, state, and friendly name
+                await self.device.update()
+        except SwidgetException as ex:
+            raise UpdateFailed(f"Error communicating with device: {ex}") from ex

@@ -2,28 +2,17 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import cast
 
 from .swidgetclient.device import SwidgetDevice
+from .swidgetclient.swidgetventilation import SwidgetVentilation
 
-from homeassistant.components.binary_sensor import BinarySensorDeviceClass
-from homeassistant.components.sensor import (
-    SensorDeviceClass,
-    SensorEntity,
-    SensorEntityDescription,
-    SensorStateClass,
+from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass,
+    BinarySensorEntity,
+    BinarySensorEntityDescription,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    CONCENTRATION_MICROGRAMS_PER_CUBIC_METER,
-    CONCENTRATION_PARTS_PER_BILLION,
-    CONCENTRATION_PARTS_PER_MILLION,
-    PERCENTAGE,
-    SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
-
-)
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import (
@@ -35,12 +24,11 @@ from .entity import CoordinatedSwidgetEntity
 _LOGGER = logging.getLogger(__name__)
 
 
-@dataclass
-class SwidgetBinarySensorEntityDescription(SensorEntityDescription):
+@dataclass(frozen=True)
+class SwidgetBinarySensorEntityDescription(BinarySensorEntityDescription):
     """Describes A Swidget binary sensor entity."""
 
     emeter_attr: str | None = None
-    precision: int | None = None
 
 SWIDGET_SENSORS: tuple[SwidgetBinarySensorEntityDescription, ...] = (
     SwidgetBinarySensorEntityDescription(
@@ -51,18 +39,49 @@ SWIDGET_SENSORS: tuple[SwidgetBinarySensorEntityDescription, ...] = (
     ),
 )
 
+# Ventilation-specific binary sensors
+VENTILATION_BINARY_SENSORS: tuple[SwidgetBinarySensorEntityDescription, ...] = (
+    SwidgetBinarySensorEntityDescription(
+        key="Filter Needs Replacement",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        name="Filter Needs Replacement",
+        emeter_attr="filter_needs_replacement",
+    ),
+    SwidgetBinarySensorEntityDescription(
+        key="Filter Needs Cleaning",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        name="Filter Needs Cleaning",
+        emeter_attr="filter_needs_cleaning",
+    ),
+    SwidgetBinarySensorEntityDescription(
+        key="Fan Light",
+        device_class=BinarySensorDeviceClass.LIGHT,
+        name="Fan Light",
+        emeter_attr="light_on",
+    ),
+)
+
 def async_emeter_from_device(
     device: SwidgetDevice, description: SwidgetBinarySensorEntityDescription
-) -> float | None:
+) -> bool | None:
     """Map a sensor key to the device attribute."""
     if attr := description.emeter_attr:
+        # For ventilation devices, use direct property access
+        if isinstance(device, SwidgetVentilation):
+            try:
+                val = getattr(device, attr, None)
+                if val is None:
+                    return None
+                return bool(val)
+            except (AttributeError, ValueError, TypeError):
+                return None
+
+        # For other devices, use realtime_values
         if (val := device.realtime_values.get(attr, None)) is None:
             return None
         if attr == "occupied":
-            if val is True:
-                return "on"
-            return "off"
-        return round(cast(float, val), description.precision)
+            return bool(val)
+        return bool(val)
 
 
 async def async_setup_entry(
@@ -70,15 +89,21 @@ async def async_setup_entry(
     config_entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up sensors."""
+    """Set up binary sensors."""
     coordinator: SwidgetDataUpdateCoordinator = hass.data[DOMAIN][config_entry.entry_id]
     entities: list[SwidgetBinarySensor] = []
     parent = coordinator.device
 
     def _async_sensors_for_device(device: SwidgetDevice) -> list[SwidgetBinarySensor]:
+        sensors_to_check = SWIDGET_SENSORS
+
+        # Add ventilation-specific binary sensors for ventilation devices
+        if isinstance(device, SwidgetVentilation):
+            sensors_to_check = SWIDGET_SENSORS + VENTILATION_BINARY_SENSORS
+
         return [
             SwidgetBinarySensor(device, coordinator, description)
-            for description in SWIDGET_SENSORS
+            for description in sensors_to_check
             if async_emeter_from_device(device, description) is not None
         ]
 
@@ -87,8 +112,8 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class SwidgetBinarySensor(CoordinatedSwidgetEntity, SensorEntity):
-    """Representation of a Swidget sensor"""
+class SwidgetBinarySensor(CoordinatedSwidgetEntity, BinarySensorEntity):
+    """Representation of a Swidget binary sensor"""
 
     entity_description: SwidgetBinarySensorEntityDescription
 
@@ -114,6 +139,6 @@ class SwidgetBinarySensor(CoordinatedSwidgetEntity, SensorEntity):
         return f"{self.entity_description.name}"
 
     @property
-    def native_value(self) -> float | None:
-        """Return the sensors state."""
+    def is_on(self) -> bool | None:
+        """Return the binary sensor state."""
         return async_emeter_from_device(self.device, self.entity_description)

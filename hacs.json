@@ -6,7 +6,8 @@
       "light",
       "sensor",
       "binary_sensor",
-      "fan"
+      "fan",
+      "number"
     ],
     "iot_class": "local_poll"
   }

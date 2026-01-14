@@ -8,6 +8,7 @@ from typing import Any, Final, cast
 from .swidgetclient.device import SwidgetDevice
 from .swidgetclient.swidgetoutlet import SwidgetOutlet
 from .swidgetclient.swidgetswitch import SwidgetSwitch
+from .swidgetclient.swidgetventilation import SwidgetVentilation
 
 
 
@@ -51,6 +52,8 @@ async def async_setup_entry(
         entities.append(SwidgetPlugSwitch(cast(SwidgetSwitch, coordinator.device), coordinator))
     if coordinator.device.insert_type == "USB":
         entities.append(SwidgetUSBSwitch(cast(SwidgetOutlet, coordinator.device), coordinator))
+    if isinstance(coordinator.device, SwidgetVentilation):
+        entities.append(SwidgetBoostSwitch(cast(SwidgetVentilation, coordinator.device), coordinator))
     async_add_entities(entities)
 
     if coordinator.device.device_type == "pana_switch":
@@ -125,3 +128,35 @@ class SwidgetUSBSwitch(CoordinatedSwidgetEntity, SwitchEntity):
     @property
     def is_on(self) -> bool:
         return self.device.usb_is_on
+
+
+class SwidgetBoostSwitch(CoordinatedSwidgetEntity, SwitchEntity):
+    """Representation of a swidget ventilation boost switch."""
+
+    def __init__(
+        self,
+        device: SwidgetVentilation,
+        coordinator: SwidgetDataUpdateCoordinator,
+    ) -> None:
+        """Initialize the switch."""
+        super().__init__(device, coordinator)
+        self._device: SwidgetVentilation = device
+        self._attr_name = f"{device.friendly_name} Boost"
+        self._attr_icon = "mdi:fan-chevron-up"
+        self._attr_unique_id = f"{device.mac_address}_boost_switch"
+
+    @async_refresh_after
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn boost on (15 minute timer)."""
+        await self._device.set_boost("timer", 15)
+
+    @async_refresh_after
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Turn boost off."""
+        await self._device.set_boost("off")
+
+    @property
+    def is_on(self) -> bool:
+        """Return True if boost is active."""
+        boost = self._device.boost_mode
+        return boost.get("mode", "off") != "off"

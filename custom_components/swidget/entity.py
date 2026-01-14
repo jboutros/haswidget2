@@ -52,6 +52,7 @@ class CoordinatedSwidgetEntity(CoordinatorEntity[SwidgetDataUpdateCoordinator]):
             model=self.device.model,
             name=self.device.friendly_name,
             sw_version=self.device.version,
+            configuration_url=f"https://{self.device.ip_address}",
         )
 
     @property

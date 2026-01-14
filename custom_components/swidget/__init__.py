@@ -88,10 +88,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         raise ConfigEntryNotReady from ex
 
     # session = async_get_clientsession(hass)
-    hass.data[DOMAIN][entry.entry_id] = SwidgetDataUpdateCoordinator(hass, device)
-    # hass.config_entries.async_setup_platforms(entry, PLATFORMS)
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    coordinator = SwidgetDataUpdateCoordinator(hass, device)
+    hass.data[DOMAIN][entry.entry_id] = coordinator
+
+    # Start the WebSocket listener
     hass.loop.create_task(device._websocket.listen())
+
+    # Perform initial data fetch
+    await coordinator.async_config_entry_first_refresh()
+
+    # Set up all platforms
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
     _LOGGER.error(" async_setup_entry returned")
     return True
 

@@ -14,10 +14,13 @@ from homeassistant.components.fan import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers import entity_platform
+import homeassistant.helpers.config_validation as cv
 from homeassistant.util.percentage import (
     ordered_list_item_to_percentage,
     percentage_to_ordered_list_item,
 )
+import voluptuous as vol
 
 from .const import DOMAIN
 from .coordinator import SwidgetDataUpdateCoordinator
@@ -26,6 +29,25 @@ from .entity import CoordinatedSwidgetEntity, async_refresh_after
 _LOGGER = logging.getLogger(__name__)
 
 ORDERED_NAMED_FAN_SPEEDS = ["low", "high"]
+
+# Service schemas
+SERVICE_SET_BOOST_MODE = "set_boost_mode"
+SERVICE_SET_DUTY_CYCLE = "set_duty_cycle"
+SERVICE_TOGGLE_SPEED = "toggle_speed"
+SERVICE_CYCLE_MODE = "cycle_mode"
+
+BOOST_MODE_SCHEMA = cv.make_entity_service_schema(
+    {
+        vol.Required("mode"): vol.In(["off", "timer", "on"]),
+        vol.Optional("minutes", default=15): cv.positive_int,
+    }
+)
+
+DUTY_CYCLE_SCHEMA = cv.make_entity_service_schema(
+    {
+        vol.Required("minutes"): vol.All(cv.positive_int, vol.Range(min=0, max=1440)),
+    }
+)
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -39,6 +61,33 @@ async def async_setup_entry(
     if isinstance(device, SwidgetVentilation):
         async_add_entities([SwidgetFan(device, coordinator)])
 
+        # Register platform services
+        platform = entity_platform.async_get_current_platform()
+
+        platform.async_register_entity_service(
+            SERVICE_SET_BOOST_MODE,
+            BOOST_MODE_SCHEMA,
+            "async_set_boost_mode",
+        )
+
+        platform.async_register_entity_service(
+            SERVICE_SET_DUTY_CYCLE,
+            DUTY_CYCLE_SCHEMA,
+            "async_set_duty_cycle",
+        )
+
+        platform.async_register_entity_service(
+            SERVICE_TOGGLE_SPEED,
+            {},
+            "async_toggle_speed",
+        )
+
+        platform.async_register_entity_service(
+            SERVICE_CYCLE_MODE,
+            {},
+            "async_cycle_mode",
+        )
+
 
 class SwidgetFan(CoordinatedSwidgetEntity, FanEntity):
     """Representation of a Swidget ventilation fan."""
@@ -51,7 +100,9 @@ class SwidgetFan(CoordinatedSwidgetEntity, FanEntity):
         self._device: SwidgetVentilation = device
         self._attr_supported_features = (
             FanEntityFeature.SET_SPEED |
-            FanEntityFeature.PRESET_MODE
+            FanEntityFeature.PRESET_MODE |
+            FanEntityFeature.TURN_ON |
+            FanEntityFeature.TURN_OFF
         )
         self._attr_preset_modes = ["heatExchange", "supply", "exhaust", "recirculation"]
         self._attr_speed_count = len(ORDERED_NAMED_FAN_SPEEDS)
@@ -64,7 +115,7 @@ class SwidgetFan(CoordinatedSwidgetEntity, FanEntity):
     @property
     def unique_id(self) -> str:
         """Return unique ID for the fan."""
-        return f"{self._device.mac}_fan"
+        return f"{self._device.mac_address}_fan"
 
     @property
     def is_on(self) -> bool:
@@ -136,3 +187,37 @@ class SwidgetFan(CoordinatedSwidgetEntity, FanEntity):
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set the preset mode of the fan."""
         await self._device.set_mode(preset_mode)
+
+    # Service methods
+    @async_refresh_after
+    async def async_set_boost_mode(self, mode: str, minutes: int = 15) -> None:
+        """Set boost mode with optional duration."""
+        await self._device.set_boost(mode, minutes)
+
+    @async_refresh_after
+    async def async_set_duty_cycle(self, minutes: int) -> None:
+        """Set duty cycle in minutes (0-1440)."""
+        await self._device.set_duty_cycle(minutes)
+
+    @async_refresh_after
+    async def async_toggle_speed(self) -> None:
+        """Toggle between low and high speed."""
+        current_speed = self._device.speed
+        new_speed = "high" if current_speed == "low" else "low"
+        await self._device.set_speed(new_speed)
+
+    @async_refresh_after
+    async def async_cycle_mode(self) -> None:
+        """Cycle through available modes."""
+        current_mode = self._device.mode
+        modes = self._attr_preset_modes
+
+        try:
+            current_index = modes.index(current_mode)
+            next_index = (current_index + 1) % len(modes)
+            next_mode = modes[next_index]
+        except ValueError:
+            # If current mode not in list, default to first mode
+            next_mode = modes[0]
+
+        await self._device.set_mode(next_mode)
